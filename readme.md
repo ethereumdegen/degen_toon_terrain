@@ -1,84 +1,33 @@
+# degen_toon_terrain
 
- ## Bevy Mesh Terrain
+`cargo add degen_toon_terrain@0.20` for Bevy 0.20.1. Choose a borrowed heightfield for procedural worlds, or use the PNG tile loader and toon material for a painted landscape.
 
+## Procedural terrain
 
-### Installing
-```
-cargo add bevy_mesh_terrain 
-```
+```rust
+use degen_toon_terrain::pre_mesh::{HeightField, chunk_lod};
 
- 
-
-### Bevy Versions
-
-Terrain 0.6.x -> Bevy 0.12.x
-
-Terrain 0.13.x -> Bevy 0.13.x
-
-
-### Run example 
-
-```
-cargo run --example basic
+let heights = vec![0.0; 129 * 97]; // signed metres, row-major
+let field = HeightField::new(&heights, [129, 97], 0.5);
+let lod = chunk_lod(80.0_f32.powi(2), &[64., 128., 256.], 8., None);
+if let Some(lod) = lod {
+    let mesh = field.chunk_with_holes([64, 0], [64, 48], lod, [129 * 12 + 75]).build();
+    // Add to Assets<Mesh> and place at (64 * 0.5, 0, 0).
+}
 ```
 
- 
-### Description 
+`HeightField::new` takes sample counts. Chunk origin and size are in **cells**, so a 64×48 chunk spans 65×49 samples. `chunk` needs no mask. `chunk_with_holes` accepts global sample indices for the top-left corners of missing cells, and retains full detail only in affected chunks. The field borrows the original slice. Normals read across internal borders and all detail levels keep the full perimeter, even on odd-sized tiles. For procedural sampling without a slice, `PreMesh::from_height_field` calls your function up to one sample outside the chunk.
 
- A very bevy-centric terrain plugin that takes advantage of entities, components and systems as much as possible to be as easy to understand and interact with as possible. 
- 
- You spawn an entity and give it the 'TerrainConfig' and 'TerrainData' components, and then the plugin systems will spawn child entities which are each of the rendered chunks. 
- In this way, it works similarly to a voxel chunking system ( a la minecraft) except using heightfields (2d) instead of voxels (3d). 
- 
+`chunk_lod` takes squared distance to the chunk, ascending outer radii, exit hysteresis and the previous level. `None` means outside the last radius. Use the returned level to skip rebuilding unchanged chunks. No plugin is required for geometry. Add `TerrainShaderPlugin` separately to reuse the embedded WESL lighting and sampling modules with your own material.
 
- 
- ![image](https://github.com/user-attachments/assets/cbc03908-91b6-41c6-b7d7-192d9ae36e76)
+Run `cargo run --example procedural` for a nine-chunk valley with three detail levels and no external assets.
 
- 
+## File-backed terrain
 
-## Texture Types 
+From the GitHub checkout, run `cargo run --example basic`. Drag with the left mouse button to look around and use WASD to fly. The example dataset is excluded from the published package.
 
-*Height Map Texture*
-The source of height ! This is a grayscale image in R16 format and if values are totally dead black then the shader will actually make alpha == 1 right there so you can blow holes in the terrain for caves and such (youll prob want to put rock doodads there to make it look nice!)
+Add `TerrainMeshPlugin::default()` after `DefaultPlugins`. Spawn `(TerrainConfig::load_from_file(path)?, TerrainData::new())` and add `TerrainViewer` to one camera. The plugin registers the terrain shaders, loads texture arrays and builds visible chunks on the async compute pool. For painting, use `TerrainEditMode::TerrainEditable` and the messages in `edit`. The optional `physics` feature enables Avian collider export.
 
-*Color/Diffuse Texture Array*
-This is the source of the actual terrain textures. Up to 256 textures can be loaded in and painted with the splat map. So for example, grass, dirt, snow, and sand. You can edit that file of course for different looks. 
+See `assets/default_terrain/terrain_config.ron` for the layout. Height tiles are single-channel 16-bit PNGs named `0.png`, `1.png`, … in row-major order. `height_scale` converts samples to metres. Black regions cut holes. The adjacent row, column and diagonal are shared across tiles; outer edges clamp. Splat tiles are RGBA8: R and G select two array layers, B blends from R (0) to G (255). Stack the diffuse, cliff, normal and blend-height layers vertically using `texture_image_sections` equal rows. Enable `use_greedy_mesh` to merge flat runs of interior quads.
 
-*Splat Map Texture*
-This is an RGBA control map texture for the diffuse texture array using a special data protocol. This is what you edit in a 'terrain editor' to paint your grass in one area, dirt in another area, snow on mountains, etc.
-
-
-## Splat Map Texture Protocol
-
-The splat map now supports up to 255 textures in a single material by using inspiration from 'Microsplat' documentation.  The limitation is that only 2 textures can be blended together at any given pixel.
-
-Splat map R channel - A float from 0.0 to 255.0 which is converted to an integer from 0-254 to specify the texture (of the 255) to use for this pixel on layer 0
-Splat map G channel - A float from 0.0 to 255.0 which is converted to an integer from 0-254 to specify the texture (of the 255) to use for this pixel on layer 1
-Splat map B channel - A float which is used to specify how much of the R channel layer to use here (0.0) versus how much of the G channel layer to use here (1.0).
-Splat map A channel - not used. 
-
- 
-
- 
-
-### Sample textures
-Sample textures from Lynoc (itch.io)
-
-### Reference Shader Material 
-see https://github.com/bevyengine/bevy/blob/main/examples/shader/shader_material.rs
-
-
-
-### Editor (WIP)
-https://github.com/ethereumdegen/bevy_mesh_terrain_editor
-
-
-
-
-
-### Do you like this crate?  Support the creator on Patreon
-https://www.patreon.com/infernaltoast 
- 
- [![creatinggames-preview](https://github.com/user-attachments/assets/7e7904c1-5f2b-47b6-84dd-5626cb7baca0)](https://www.patreon.com/infernaltoast)
-
- 
+Sample textures by Lynoc (itch.io). MIT licensed.

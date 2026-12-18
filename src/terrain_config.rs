@@ -10,8 +10,6 @@ use bevy::prelude::*;
 
 use serde::{Deserialize, Serialize};
 
-use std::fs::File;
-use std::io::Read;
 use std::path::PathBuf;
 
 #[derive(Component, Deserialize, Serialize, Clone)]
@@ -30,17 +28,16 @@ pub struct TerrainConfig {
 
     pub use_greedy_mesh: bool,
 
-    pub greedy_mesh_colliders : bool, 
+    pub greedy_mesh_colliders: bool,
 
-    pub texture_uv_expansion_factor: f32, 
+    pub texture_uv_expansion_factor: f32,
 
     pub texture_image_sections: u32,
     pub diffuse_texture_path: PathBuf,
-    pub secondary_diffuse_texture_path: PathBuf, 
+    pub secondary_diffuse_texture_path: PathBuf,
 
     pub normal_texture_path: PathBuf,
     pub blend_height_texture_path: PathBuf,
-
 
     pub height_folder_path: PathBuf,
     pub splat_folder_path: PathBuf,
@@ -59,14 +56,14 @@ impl Default for TerrainConfig {
             lod_level_offset: 0,
             collider_lod_level: 0,
 
-            texture_uv_expansion_factor : 16.0,
+            texture_uv_expansion_factor: 16.0,
 
             height_scale: 0.004, //for building the mesh
 
             use_greedy_mesh: false,
             texture_image_sections: 8,
 
-            greedy_mesh_colliders: false , 
+            greedy_mesh_colliders: false,
 
             diffuse_texture_path: "diffuse/".into(),
             secondary_diffuse_texture_path: "diffuse/".into(),
@@ -74,10 +71,9 @@ impl Default for TerrainConfig {
             normal_texture_path: "normal/".into(),
             blend_height_texture_path: "blend_height/".into(),
 
-
             height_folder_path: "height/".into(),
             splat_folder_path: "splat/".into(),
-            
+
             collider_data_folder_path: "collider/".into(),
         }
     }
@@ -85,10 +81,8 @@ impl Default for TerrainConfig {
 
 impl TerrainConfig {
     pub fn load_from_file(file_path: &str) -> Result<TerrainConfig, ron::Error> {
-        let mut file = File::open(file_path).expect("Failed to open file");
-        let mut contents = String::new();
-        file.read_to_string(&mut contents)
-            .expect("Failed to read file");
+        let contents = std::fs::read_to_string(file_path)
+            .map_err(|err| ron::Error::Message(err.to_string()))?;
         Ok(ron::from_str(&contents)?)
     }
 

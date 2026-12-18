@@ -1,215 +1,56 @@
-use bevy::image::ImageAddressMode;
-use bevy::image::ImageSamplerDescriptor;
-use bevy::image::ImageFilterMode; 
- 
-use bevy::pbr::wireframe::WireframeConfig;
-use bevy::render::RenderPlugin;
-use bevy::render::settings::WgpuSettings;
-use bevy::render::settings::WgpuFeatures;
-use bevy::render::settings::RenderCreation;
-use bevy::pbr::wireframe::WireframePlugin;
-use bevy::input::mouse::MouseMotion;
-use bevy::{pbr::ShadowFilteringMethod, prelude::*};
-
-
-
-
-use bevy::tasks::AsyncComputeTaskPool;
-use bevy::tasks::TaskPoolBuilder;
-
-
-use degen_toon_terrain::TerrainEditMode;
+//! Run from the repository root to load the sample PNG tiles and texture arrays.
+use bevy::{input::mouse::AccumulatedMouseMotion, prelude::*};
 use degen_toon_terrain::{
+    TerrainMeshPlugin,
     terrain::{TerrainData, TerrainViewer},
     terrain_config::TerrainConfig,
-    TerrainMeshPlugin,
 };
 
-#[derive(Resource)]
-pub struct TextureLoaderResource {}
-
 fn main() {
-
-    //highly recommend adjusting this ! 
-    AsyncComputeTaskPool::get_or_init(|| TaskPoolBuilder::new().num_threads(32).stack_size(8 * 1024 * 1024).build());
-
-
-
-
     App::new()
-       .add_plugins((
-            DefaultPlugins.set(RenderPlugin {
-                render_creation: RenderCreation::Automatic(WgpuSettings {
-                    // WARN this is a native only feature. It will not work with webgl or webgpu
-                    features: WgpuFeatures::POLYGON_MODE_LINE,
-                    ..default()
-                }),
-                ..default()
-            })
-                 .set( 
-             ImagePlugin{
-                default_sampler: ImageSamplerDescriptor{
-
-                          address_mode_u: ImageAddressMode::Repeat,
-                    /// How to deal with out of bounds accesses in the v (i.e. y) direction.
-                      address_mode_v: ImageAddressMode::Repeat,
-                    /// How to deal with out of bounds accesses in the w (i.e. z) direction.
-                      address_mode_w: ImageAddressMode::Repeat,
-                    /// How to filter the texture when it needs to be magnified (made larger).
-                      mag_filter: ImageFilterMode::Nearest,
-                    /// How to filter the texture when it needs to be minified (made smaller).
-                      min_filter: ImageFilterMode::Nearest,
-                         ..default() 
-                }
-               
-             } ) 
-             ,
-            // You need to add this plugin to enable wireframe rendering
-            WireframePlugin ::default () ,
-        ))
-
-
-        .add_plugins(TerrainMeshPlugin {
-            terrain_edit_mode: TerrainEditMode::TerrainEditable
-        })
-
-     //    .set(ImagePlugin::default_nearest());
-    
-        
-        .insert_resource(WireframeConfig {
-            // The global wireframe config enables drawing of wireframes on every mesh,
-            // except those with `NoWireframe`. Meshes with `Wireframe` will always have a wireframe,
-            // regardless of the global configuration.
-            global: false,
-            // Controls the default color of all wireframes. Used as the default color for global wireframes.
-            // Can be changed per mesh using the `WireframeColor` component.
-            default_color: Color::WHITE.into(),
-        })
-
-
+        .add_plugins((DefaultPlugins, TerrainMeshPlugin::default()))
+        .insert_resource(ClearColor(Color::srgb(0.42, 0.69, 0.91)))
         .add_systems(Startup, setup)
-        .add_systems(Update, update_camera_look)
-        .add_systems(Update, update_camera_move)
-        .add_systems(Update, update_directional_light_position)
+        .add_systems(Update, fly)
         .run();
 }
 
-/// set up a simple 3D scene
-fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
-    commands
-        .spawn(( Transform::default(), Visibility::default()  ))
-        .insert(TerrainConfig::load_from_file("assets/default_terrain/terrain_config.ron").unwrap())
-        .insert(TerrainData::new());
-
-    // light
-    commands.spawn( ( DirectionalLight {
-            //shadow_depth_bias: 0.5,
-            //shadow_normal_bias: 0.5,
-            illuminance: 700.0,  
-            color: Color::srgba(1.0, 1.0, 1.0, 1.0),
-
+fn setup(mut commands: Commands) {
+    let config =
+        TerrainConfig::load_from_file("assets/default_terrain/terrain_config.ron").unwrap();
+    commands.spawn((config, TerrainData::new()));
+    commands.spawn((
+        DirectionalLight {
+            illuminance: 14000.,
             ..default()
         },
-         Transform::from_xyz(4.0, 6.0, 4.0),
-       //  ToonShaderSun
-         
+        Transform::from_xyz(4., 6., 4.).looking_at(Vec3::ZERO, Vec3::Y),
     ));
-    // light
-
-    commands.insert_resource(AmbientLight {
-        color: Color::srgba(1.0, 1.0, 1.0, 1.0),
-        brightness: 122.12,
-        ..default () 
-    });
-
-    // camera
-    commands
-        .spawn((Camera3d ::default() ,
-             Transform::from_xyz(20.0, 162.5, 20.0)
-                .looking_at(Vec3::new(900.0, 0.0, 900.0), Vec3::Y),
-           
-        ))
-        .insert(TerrainViewer::default())
-       // .insert(ShadowFilteringMethod::Jimenez14)
-       ;
+    commands.spawn((
+        Camera3d::default(),
+        TerrainViewer::default(),
+        Transform::from_xyz(240., 108., 260.).looking_at(Vec3::new(480., 18., 520.), Vec3::Y),
+    ));
 }
 
-fn update_camera_look(
-    mut event_reader: EventReader<MouseMotion>,
-    mouse_input: Res<ButtonInput<MouseButton>>,
-    mut query: Query<(&mut Transform, &Camera3d)>,
-) {
-    const MOUSE_SENSITIVITY: f32 = 2.0;
-
-    // Accumulate mouse delta
-    let mut delta: Vec2 = Vec2::ZERO;
-    for event in event_reader.read() {
-        delta += event.delta;
-    }
-
-    if !mouse_input.pressed(MouseButton::Left) {
-        return;
-    }
-
-    // Apply to each camera with the CameraTag
-    for (mut transform, _) in query.iter_mut() {
-        // let rotation = transform.rotation;
-
-        let (mut yaw, mut pitch, _roll) = transform.rotation.to_euler(EulerRot::YXZ);
-
-        yaw -= delta.x / 180.0 * MOUSE_SENSITIVITY;
-        pitch -= delta.y / 180.0 * MOUSE_SENSITIVITY;
-        pitch = pitch.clamp(-std::f32::consts::PI / 2.0, std::f32::consts::PI / 2.0);
-
-        transform.rotation = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0);
-    }
-}
-
-fn update_camera_move(
-    keyboard_input: Res<ButtonInput<KeyCode>>,
-    mut query: Query<(&mut Transform, &Camera3d)>,
-) {
-    const MOVE_SPEED: f32 = 10.0; // You can adjust this value as needed
-
-    // Apply to each camera with the CameraTag
-    for (mut transform, _) in query.iter_mut() {
-        // Move the camera forward if W is pressed
-        if keyboard_input.pressed(KeyCode::KeyW) {
-            let forward = transform.forward();
-            transform.translation += forward * MOVE_SPEED;
-        }
-
-        if keyboard_input.pressed(KeyCode::KeyS) {
-            let forward = transform.forward();
-            transform.translation -= forward * MOVE_SPEED;
-        }
-    }
-}
-
-
-fn update_directional_light_position(
-    mut query: Query<&mut Transform, With<DirectionalLight>>,
-   
+fn fly(
     time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    motion: Res<AccumulatedMouseMotion>,
+    mut camera: Single<&mut Transform, With<TerrainViewer>>,
 ) {
-
-    let current_time = time.elapsed();
-
-
- //   let delta_time = time.delta_seconds();
-    
-    let SECONDS_IN_A_CYCLE = 20.0;
-
-    let angle = (current_time.as_millis() as f32 / (SECONDS_IN_A_CYCLE* 1000.0) ) * std::f32::consts::PI * 2.0; // Convert time to radians
-
-    let radius = 20.0; // Adjust the radius of the sun's orbit
-    let x = angle.cos() * radius;
-    let y = angle.sin() * radius + 10.0; // Adjust the height of the sun
-    let z = 0.0;
-
-    for mut transform in query.iter_mut() {
-
-        transform.translation = Vec3::new(x, y, z);
-        transform.look_at(Vec3::ZERO, Vec3::Y);
+    if mouse.pressed(MouseButton::Left) {
+        let (yaw, pitch, _) = camera.rotation.to_euler(EulerRot::YXZ);
+        camera.rotation = Quat::from_euler(
+            EulerRot::YXZ,
+            yaw - motion.delta.x * 0.004,
+            (pitch - motion.delta.y * 0.004).clamp(-1.55, 1.55),
+            0.,
+        );
     }
+    let axis = |a, b| (keys.pressed(a) as i8 - keys.pressed(b) as i8) as f32;
+    let movement = camera.forward() * axis(KeyCode::KeyW, KeyCode::KeyS)
+        + camera.right() * axis(KeyCode::KeyD, KeyCode::KeyA);
+    camera.translation += movement * time.delta_secs() * 65.;
 }

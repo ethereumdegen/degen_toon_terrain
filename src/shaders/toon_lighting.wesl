@@ -1,6 +1,14 @@
 
 
-#define_import_path degen_toon_terrain::toon_lighting
+@group(constants::MATERIAL_BIND_GROUP) @binding(118) var cel_mask: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(119) var cel_mask_sampler: sampler;
+
+fn cel_shade(light: vec3<f32>) -> vec4<f32> {
+    let rgb = clamp(light, vec3(0.0), vec3(0.9));
+    let intensity = (rgb.r + rgb.g + rgb.b) / 3.0;
+    let ramp = textureSample(cel_mask, cel_mask_sampler, vec2(intensity, 0.0));
+    return mix(vec4(0.2, 0.2, 0.2, 1.0), vec4(1.0), ramp);
+}
 
 
 

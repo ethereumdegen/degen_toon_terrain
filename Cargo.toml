@@ -1,52 +1,30 @@
 [package]
 name = "degen_toon_terrain"
-description = "A simple heightmap terrain plugin for Bevy game engine"
- 
-
-version = "0.16.8"
-
- 
- 
- 
+version = "0.20.0"
 edition = "2024"
-authors = [ "ethereumdegen" ]
+description = "Chunked heightfields, seamless terrain LOD and toon terrain materials for Bevy"
+authors = ["ethereumdegen"]
 license = "MIT"
 readme = "readme.md"
 repository = "https://github.com/ethereumdegen/degen_toon_terrain"
-exclude = [ "/assets/", "/examples/" ]
-keywords = [ "terrain" , "bevy" ]
-
+include = ["src/**/*.rs", "src/shaders/*.wesl", "src/shaders/hsv_noise.png", "src/shaders/cel_mask.png", "readme.md", "LICENSE", "examples/procedural.rs"]
+keywords = ["terrain", "bevy", "heightmap", "gamedev"]
 
 [features]
-default = []  # No features enabled by default
-physics = ["avian3d"]  # Enable physics by including avian3d for saving Collider files 
-
+default = []
+physics = ["dep:avian3d", "dep:bincode"]
 
 [dependencies]
-anyhow = "1.0.75"
-bevy = { version = "0.16.0", features=["tga","png"] }
-#bevy_mod_sysfail = "6.0.0"
-futures-lite = "1.13.0"
-image = "0.25.1" 
-png = "0.17.11"  # ?? 
-ron = "0.8.1"
-serde = { version = "1.0", features = ["derive"] }
- 
+bevy = { version = "0.20.1", features = ["tga", "png"] }
+futures-lite = "1.13"
+image = { version = "0.25", default-features = false, features = ["png"] }
+png = "0.17"
+ron = "0.12"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+avian3d = { version = "0.8", optional = true, features = ["serialize"] }
+bincode = { version = "1.3", optional = true }
+rand = "0.8"
 
-thiserror = "1.0.48"
- 
- 
- #maybe put a modifier on this like 'physics'
-# Optional dependency for physics
-avian3d = {version="0.3", optional=true, features = [ "serialize" ] }
- 
-
-serde_json = "1.0.113"
-bincode = "1.3.3"
-rand = "0.8.5"
-half = "2.4.1"
- 
-[[example]]
-name = "basic"
-path = "examples/basic.rs"
-
+[profile.dev]
+debug = 0

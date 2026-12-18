@@ -1,25 +1,19 @@
-
-use crate::terrain_material::TerrainMaterialExtension;
 use crate::TerrainEditMode;
 use crate::splat::ChunkSplatDataRaw;
-use std::time::Duration;
+use crate::terrain_material::TerrainMaterialExtension;
 use bevy::image::ImageSampler;
 use bevy::time::common_conditions::on_timer;
-use std::fs::File;
 use std::path::Path;
+use std::time::Duration;
 
-use bevy::asset::LoadState;
 use bevy::prelude::*;
-use bevy::render::render_asset::RenderAssetUsages;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::render_resource::TextureFormat;
 use bevy::tasks::{AsyncComputeTaskPool, Task};
-
 
 use bevy::platform::collections::hash_map::HashMap;
 use futures_lite::future;
-use image::{GrayImage, ImageBuffer, Luma, RgbaImage};
 
-use crate::heightmap::{HeightMap, HeightMapU16   };
+use crate::heightmap::{HeightMap, HeightMapU16};
 use crate::pre_mesh::PreMesh;
 use crate::terrain::{TerrainData, TerrainImageDataLoadStatus, TerrainViewer};
 use crate::terrain_config::TerrainConfig;
@@ -27,83 +21,50 @@ use crate::terrain_material::{ChunkMaterialUniforms, TerrainMaterial, ToolPrevie
 use crate::tool_preview::ToolPreviewResource;
 
 use bevy::pbr::ExtendedMaterial;
-use bevy::pbr::OpaqueRendererMethod;
-
 
 use std::fs;
 
-
-
-pub fn chunks_plugin(app: &mut App){
-
-
+pub fn chunks_plugin(app: &mut App) {
     let task_update_rate = Duration::from_millis(250);
 
-    app
-    
-
-    .init_resource::<ChunkHeightMapResource>( )
-     .init_resource::<ChunkMeshBuildTaskCounterResource>( )
-      .init_resource::<ChunkLodResource>( )
-
-  
-
-    .register_type::<RenderChunkAtLod>()
-
-    .add_observer( handle_trigger_terrain_image_data_needs_reload )
-
-      .add_systems(Update,
-
-            (
-            update_splat_image_formats,
-            update_tool_uniforms
-            ).chain()
-        ) 
-
-       .add_systems(Update,
-
-            (
-            add_chunk_splat_data_raw ,
-           // reload_chunk_splat_image_handles
-            ).chain().run_if( in_state( TerrainEditMode::TerrainEditable ) )
-        ) 
-
-      .add_systems(Update,
-
-        (   
-            initialize_chunk_data,
-            reset_chunk_height_data,
-
-
-            
-            add_render_chunk_at_lod_component,
-            rebuild_chunk_from_lod, 
-            build_chunk_height_data,
-            finish_chunk_build_tasks,
-             
-            build_chunk_meshes,
-            update_chunk_visibility,
-
-            ).chain().run_if(on_timer( task_update_rate))
+    app.init_resource::<ChunkHeightMapResource>()
+        .init_resource::<ChunkMeshBuildTaskCounterResource>()
+        .init_resource::<ChunkLodResource>()
+        .register_type::<RenderChunkAtLod>()
+        .add_observer(handle_trigger_terrain_image_data_needs_reload)
+        .add_systems(
+            Update,
+            (update_splat_image_formats, update_tool_uniforms).chain(),
         )
-
-       .add_systems(PostUpdate,
-
+        .add_systems(
+            Update,
             (
-            despawn_chunks ,
-           
-            ) 
-        ) 
-
-       ;
-
-
+                add_chunk_splat_data_raw,
+                // reload_chunk_splat_image_handles
+            )
+                .chain()
+                .run_if(in_state(TerrainEditMode::TerrainEditable)),
+        )
+        .add_systems(
+            Update,
+            (
+                initialize_chunk_data,
+                reset_chunk_height_data,
+                add_render_chunk_at_lod_component,
+                rebuild_chunk_from_lod,
+                build_chunk_height_data,
+                finish_chunk_build_tasks,
+                build_chunk_meshes,
+                update_chunk_visibility,
+            )
+                .chain()
+                .run_if(on_timer(task_update_rate)),
+        )
+        .add_systems(PostUpdate, (despawn_chunks,));
 }
 
-
-const LOWEST_LOW_LEVEL: u8 = 2; 
-const MAX_CONCURRENT_CHUNK_BUILD_TASKS:usize = 8; 
-
+const LOWEST_LOW_LEVEL: u8 = 2;
+const MAX_CONCURRENT_CHUNK_BUILD_TASKS: usize = 8;
 
 #[derive(Default, Eq, PartialEq)]
 enum ChunkState {
@@ -126,49 +87,42 @@ impl Chunk {
 }
 
 #[derive(Component, Default)]
-pub struct DespawnMarker  ;
-
-
-
+pub struct DespawnMarker;
 
 #[derive(Resource, Default)]
 pub struct ChunkHeightMapResource {
-    pub chunk_height_maps: HashMap<u32,  HeightMapU16>, // Keyed by chunk id
+    pub chunk_height_maps: HashMap<u32, HeightMapU16>, // Keyed by chunk id
 }
- 
 
 #[derive(Resource, Default)]
 pub struct ChunkMeshBuildTaskCounterResource {
-    pub active_build_tasks:usize  
+    pub active_build_tasks: usize,
 }
-
 
 #[derive(Resource, Default)]
 pub struct ChunkLodResource {
-
-    //chunk id ->  chunk lod 
-    pub all_chunk_lods: HashMap< u32, u8 >
-
+    //chunk id ->  chunk lod
+    pub all_chunk_lods: HashMap<u32, u8>,
 }
 
 impl ChunkLodResource {
-
- 
-
-      pub fn get_adjacent_chunk_lods(&self, chunk_id: u32, chunk_rows: u32) -> HashMap<CardinalDirection, u8> {
+    pub fn get_adjacent_chunk_lods(
+        &self,
+        chunk_id: u32,
+        chunk_rows: u32,
+    ) -> HashMap<CardinalDirection, u8> {
         let mut adjacent_lods = HashMap::new();
         let chunk_coords = ChunkCoords::from_chunk_id(chunk_id, chunk_rows);
 
-
         let cardinal_directions = CardinalDirection::all_directions();
- 
 
-        for (dir, [dx, dy]) in cardinal_directions.iter().map ( |d|  ( d,  d.get_offset() ) ) {
+        for (dir, [dx, dy]) in cardinal_directions.iter().map(|d| (d, d.get_offset())) {
             let new_x = chunk_coords.x() as i32 + dx;
             let new_y = chunk_coords.y() as i32 + dy;
 
             if new_x >= 0 && new_y >= 0 && new_x < chunk_rows as i32 && new_y < chunk_rows as i32 {
-                let neighbor_chunk_id = ChunkCoords::new(new_x as u32, new_y as u32).get_chunk_index(chunk_rows);
+                let neighbor_chunk_id =
+                    ChunkCoords::new(new_x as u32, new_y as u32).get_chunk_index(chunk_rows);
                 if let Some(&lod) = self.all_chunk_lods.get(&neighbor_chunk_id) {
                     adjacent_lods.insert(dir.clone(), lod);
                 }
@@ -176,13 +130,8 @@ impl ChunkLodResource {
         }
 
         adjacent_lods
-    
-
-
-
     }
 }
-
 
 /*
 #[derive(Component, Default)]
@@ -191,7 +140,7 @@ pub struct AdjacentChunkLodData {
 }
 */
 
-#[derive(Hash, PartialEq, Eq, PartialOrd, Ord, Debug, Clone )]
+#[derive(Hash, PartialEq, Eq, PartialOrd, Ord, Debug, Clone)]
 pub enum CardinalDirection {
     North,
     NorthEast,
@@ -200,7 +149,7 @@ pub enum CardinalDirection {
     South,
     SouthWest,
     West,
-    NorthWest
+    NorthWest,
 }
 impl CardinalDirection {
     pub fn all_directions() -> Vec<Self> {
@@ -230,10 +179,7 @@ impl CardinalDirection {
     }
 }
 
-
-
-
-#[derive(Component,Reflect)]
+#[derive(Component, Reflect)]
 #[reflect(Component)]
 pub struct RenderChunkAtLod(u8);
 
@@ -244,59 +190,47 @@ pub struct ChunkData {
 
     //shouldnt be overly large or else lag
     pub height_map_image_handle: Option<Handle<Image>>,
-    pub height_map_image_data_load_status: TerrainImageDataLoadStatus, //this is so we can rebuild chunk+premesh based on height changing  
+    pub height_map_image_data_load_status: TerrainImageDataLoadStatus, //this is so we can rebuild chunk+premesh based on height changing
 
-        //need to initialize this on boot using the textures 
-  //  pub chunk_splat_data_raw: Option<ChunkSplatDataRaw>, //move to its own component ? more ECS-adjacent if so ..
+    //need to initialize this on boot using the textures
+    //  pub chunk_splat_data_raw: Option<ChunkSplatDataRaw>, //move to its own component ? more ECS-adjacent if so ..
 
     //pub splat_map_handles_need_reload: bool,
 
     // pub height_map_data: Option<HeightMapU16>,
     pub splat_texture_handle: Option<Handle<Image>>, //rgba8uint
-//    pub splat_strength_texture_handle:Option<Handle<Image>>, //rgba f32
-
+    //    pub splat_strength_texture_handle:Option<Handle<Image>>, //rgba f32
     splat_texture_is_loaded: bool,
-  //  splat_texture_is_loaded: bool, 
+    //  splat_texture_is_loaded: bool,
 
-   // alpha_mask_image_handle: Option<Handle<Image>>, //built from the height map
-
+    // alpha_mask_image_handle: Option<Handle<Image>>, //built from the height map
     pub material_handle: Option<Handle<TerrainMaterialExtension>>,
 
     pub hsv_noise_texture: Option<Handle<Image>>,
 
-    pub cel_mask_texture: Option<Handle<Image>> , 
+    pub cel_mask_texture: Option<Handle<Image>>,
 
-    //add to me later.. 
+    //add to me later..
     pub vertex_color_tint_texture: Option<Handle<Image>>,
-
-
 }
 
 impl ChunkData {
-
     pub fn get_height_map_texture_image(&self) -> &Option<Handle<Image>> {
         &self.height_map_image_handle
     }
-
 
     pub fn get_splat_texture_image(&self) -> &Option<Handle<Image>> {
         &self.splat_texture_handle
     }
 
-
- 
-
     pub fn get_lod_level(&self) -> u8 {
-        self.lod_level.clone() 
+        self.lod_level.clone()
     }
- 
 
-  //  pub fn get_alpha_mask_texture_image(&self) -> &Option<Handle<Image>> {
-  //      &self.alpha_mask_image_handle
-  //  }
+    //  pub fn get_alpha_mask_texture_image(&self) -> &Option<Handle<Image>> {
+    //      &self.alpha_mask_image_handle
+    //  }
 }
-
-
 
 //pub type TerrainPbrBundle = MaterialMeshBundle<TerrainMaterialExtension>;
 
@@ -317,7 +251,7 @@ pub struct TerrainChunkMesh {}
 
 //#[derive(Component)]
 //pub struct CachedHeightmapData {
-    //pub heightmap_data: Vec<Vec<u16>>,
+//pub heightmap_data: Vec<Vec<u16>>,
 //}
 
 pub trait ChunkCoordinates {
@@ -447,20 +381,6 @@ impl ChunkCoordinates for ChunkCoords {
     }
 }
 
-fn calculate_chunk_coords(
-    from_location: Vec3,
-    terrain_origin: Vec3,
-    terrain_dimensions: Vec2,
-    chunk_rows: u32,
-) -> [i32; 2] {
-    let location_delta = from_location - terrain_origin;
-
-    let chunk_x = (location_delta.x / terrain_dimensions.x * chunk_rows as f32) as i32;
-    let chunk_z = (location_delta.z / terrain_dimensions.y * chunk_rows as f32) as i32;
-
-    return [chunk_x, chunk_z];
-}
-
 pub fn initialize_chunk_data(
     mut commands: Commands,
 
@@ -471,69 +391,64 @@ pub fn initialize_chunk_data(
     terrain_query: Query<(&TerrainConfig, &TerrainData)>,
 ) {
     for (chunk_entity, chunk, terrain_entity) in chunk_query.iter_mut() {
-        let terrain_entity_id = terrain_entity.get();
+        let terrain_entity_id = terrain_entity.parent();
         if terrain_query.get(terrain_entity_id).is_ok() == false {
             continue;
         }
-        let (terrain_config, terrain_data) = terrain_query.get(terrain_entity_id).unwrap();
+        let (terrain_config, _terrain_data) = terrain_query.get(terrain_entity_id).unwrap();
 
         let chunk_id = chunk.chunk_id;
         let file_name = format!("{}.png", chunk_id);
 
         //default_terrain/diffuse
         let height_texture_path = terrain_config.height_folder_path.join(&file_name);
-        println!("loading from {}", height_texture_path.display());
 
         let height_map_image_handle: Handle<Image> = asset_server.load(height_texture_path);
 
-
-
-       // let temp_file_name :String = "0.png" .into();   //JUST FOR NOW 
+        // let temp_file_name :String = "0.png" .into();   //JUST FOR NOW
 
         //default_terrain/splat
         let splat_texture_path = terrain_config.splat_folder_path.join(&file_name);
-        println!("loading from {}", splat_texture_path.display());
 
         let splat_texture_handle: Handle<Image> = asset_server.load(splat_texture_path);
 
+        /* let splat_strength_texture_path = terrain_config.splat_folder_path.join("strength_maps").join(&file_name);
+                println!("loading from {}", splat_strength_texture_path.display());
 
-       /* let splat_strength_texture_path = terrain_config.splat_folder_path.join("strength_maps").join(&file_name);
-        println!("loading from {}", splat_strength_texture_path.display());
+                let splat_strength_texture_handle: Handle<Image> = asset_server.load(splat_strength_texture_path);
+        */
+        let cel_mask_texture =
+            asset_server.load("embedded://degen_toon_terrain/shaders/cel_mask.png");
 
-        let splat_strength_texture_handle: Handle<Image> = asset_server.load(splat_strength_texture_path);
-*/
-        let cel_mask_texture = asset_server.load("embedded://degen_toon_terrain/shaders/cel_mask.png");
+        let hsv_noise_texture =
+            asset_server.load("embedded://degen_toon_terrain/shaders/hsv_noise.png");
 
-        let hsv_noise_texture = asset_server.load("embedded://degen_toon_terrain/shaders/hsv_noise.png");
-
-            //to start off, render at low LOD 
+        //to start off, render at low LOD
         let chunk_base_lod = LOWEST_LOW_LEVEL; // hmm might cause issues .. base this off distance properly ? 
         let lod_level_offset = terrain_config.lod_level_offset;
 
         let chunk_data_component = ChunkData {
             chunk_state: ChunkState::Init,
-            lod_level: chunk_base_lod + lod_level_offset, 
-             
+            lod_level: chunk_base_lod.saturating_add(lod_level_offset),
 
             height_map_image_handle: Some(height_map_image_handle),
             //     height_map_data: None, //make this its own component ?
             height_map_image_data_load_status: TerrainImageDataLoadStatus::NotLoaded,
 
-            //splat_map_handles_need_reload: false, 
-            splat_texture_handle:  Some(splat_texture_handle),
-//  splat_strength_texture_handle:  Some(splat_strength_texture_handle),
-           // alpha_mask_image_handle: None, //gets set later
-            material_handle: None,         //gets set later
+            //splat_map_handles_need_reload: false,
+            splat_texture_handle: Some(splat_texture_handle),
+            //  splat_strength_texture_handle:  Some(splat_strength_texture_handle),
+            // alpha_mask_image_handle: None, //gets set later
+            material_handle: None, //gets set later
 
-            vertex_color_tint_texture: None, 
+            vertex_color_tint_texture: None,
 
-            hsv_noise_texture: Some(hsv_noise_texture) , 
+            hsv_noise_texture: Some(hsv_noise_texture),
 
-            cel_mask_texture: Some( cel_mask_texture ) ,
-          
+            cel_mask_texture: Some(cel_mask_texture),
 
             splat_texture_is_loaded: false,
-          //  splat_strength_texture_is_loaded: false, 
+            //  splat_strength_texture_is_loaded: false,
         };
 
         commands
@@ -543,49 +458,36 @@ pub fn initialize_chunk_data(
     }
 }
 
-
 pub fn add_chunk_splat_data_raw(
+    mut commands: Commands,
+    images: ResMut<Assets<Image>>,
 
-    mut commands:Commands,
-    mut images: ResMut<Assets<Image>>,
+    chunk_query: Query<(Entity, &Chunk, &ChunkData), Without<ChunkSplatDataRaw>>,
+) {
+    for (entity, _chunk, chunk_data) in chunk_query.iter() {
+        if chunk_data.chunk_state != ChunkState::FullyBuilt {
+            continue;
+        };
 
-    chunk_query: Query<(Entity, &Chunk, & ChunkData), Without< ChunkSplatDataRaw >>,
+        //not rly necessary?
+        if chunk_data.splat_texture_is_loaded {
+            if let Ok(mut cmd) = commands.get_entity(entity) {
+                let Some(splat_index_texture_handle) = &chunk_data.splat_texture_handle else {
+                    continue;
+                };
+                //  let Some(splat_strength_texture_handle) = &chunk_data.splat_strength_texture_handle else {continue};
 
-   
+                let Some(splat_index_texture_image) = images.get(splat_index_texture_handle) else {
+                    continue;
+                };
+                // let Some(splat_strength_texture_image) = images.get(  splat_strength_texture_handle ) else {continue};
 
-){
-
-
-
-
-     for (entity, _chunk, chunk_data) in chunk_query.iter() {
-
-        if chunk_data.chunk_state != ChunkState::FullyBuilt { continue ; }; 
-
-            //not rly necessary? 
-        if chunk_data.splat_texture_is_loaded   {
-
-
-            if let Ok(mut cmd) = commands.get_entity(  entity ) {
-
-                let Some(splat_index_texture_handle) = &chunk_data.splat_texture_handle else {continue};
-              //  let Some(splat_strength_texture_handle) = &chunk_data.splat_strength_texture_handle else {continue};
-                
-
-                let Some(splat_index_texture_image) = images.get(  splat_index_texture_handle ) else {continue};
-               // let Some(splat_strength_texture_image) = images.get(  splat_strength_texture_handle ) else {continue};
-
-
-                cmd.try_insert( 
-                    ChunkSplatDataRaw::build_from_images(
-                        splat_index_texture_image,
-                        //splat_strength_texture_image
-                    ) 
-                 );
+                cmd.try_insert(ChunkSplatDataRaw::build_from_images(
+                    splat_index_texture_image,
+                    //splat_strength_texture_image
+                ));
             }
-
         }
-
     }
 }
 
@@ -622,17 +524,17 @@ pub fn reload_chunk_splat_image_handles(
 
         let chunk_id = chunk.chunk_id;
         let file_name = format!("{}.png", chunk_id);
- 
-      
+
+
         //default_terrain/splat
         let splat_index_texture_path = terrain_config.splat_folder_path.join("index_maps").join(&file_name);
-       
+
         asset_server.reload(splat_index_texture_path.clone());
-      
+
         let splat_strength_texture_path = terrain_config.splat_folder_path.join("strength_maps").join(&file_name);
-     
+
         asset_server.reload(splat_strength_texture_path.clone());
-      
+
 
     }
 }
@@ -644,16 +546,8 @@ Have to do this hack since bevy is not correctly detecting the format
 
 */
 
-
- 
-
- 
-
-
-
-
 pub fn update_splat_image_formats(
-    mut ev_asset: EventReader<AssetEvent<Image>>,
+    mut ev_asset: MessageReader<AssetEvent<Image>>,
     mut images: ResMut<Assets<Image>>,
 
     mut chunk_query: Query<(Entity, &Chunk, &mut ChunkData)>,
@@ -663,88 +557,78 @@ pub fn update_splat_image_formats(
     for ev in ev_asset.read() {
         match ev {
             AssetEvent::LoadedWithDependencies { id } => {
-
-
                 /*
 
-    
+
                      if let Some( terrain_material_handle ) = &  chunk_data.material_handle {
                             if let Some(terrain_material) = terrain_materials.get_mut( terrain_material_handle ){
 
 
                              terrain_material.extension.splat_index_map_texture = Some(chunk_splat_index_texture.clone() );
                              terrain_material.extension.splat_strength_map_texture = Some(chunk_splat_strength_texture.clone());
-                       
+
                             }
 
 
                         }
                 */
-            
 
-                for (entity, chunk, mut chunk_data) in chunk_query.iter_mut() {
+                for (_entity, _chunk, mut chunk_data) in chunk_query.iter_mut() {
+                    // let mut image_is_splat_index_texture = false;
+                    // let mut image_is_splat_strength_texture = false;
 
-                       // let mut image_is_splat_index_texture = false;
-                       // let mut image_is_splat_strength_texture = false; 
+                    let Some(splat_texture_handle) = &chunk_data.splat_texture_handle else {
+                        continue;
+                    };
 
-                        let mut handle = Handle::Weak(*id);
-
-
-                    if chunk_data.splat_texture_handle == Some(handle.clone()) {
-                        //image_is_splat_index_texture = true
-
-                         let img = images.get_mut(&mut handle).unwrap();
-                       // println!("splat index map image format is {:?}", img.texture_descriptor.format);
+                    if splat_texture_handle.id() == *id {
+                        let mut img = images.get_mut(*id).unwrap();
+                        // println!("splat index map image format is {:?}", img.texture_descriptor.format);
                         img.texture_descriptor.format = TextureFormat::Rgba8Uint;
                         img.sampler = ImageSampler::nearest(); //need for bevy 0.15 
 
                         chunk_data.splat_texture_is_loaded = true;
 
-
-                         if let Some( terrain_material_handle ) = &  chunk_data.material_handle {
-                            if let Some(terrain_material) = terrain_materials.get_mut( terrain_material_handle ){
-
-
-                             terrain_material.extension.splat_map_texture =  chunk_data.splat_texture_handle.clone() ;
-                            // terrain_material.extension.splat_strength_map_texture = Some(chunk_splat_strength_texture.clone());
-                       
+                        if let Some(terrain_material_handle) = &chunk_data.material_handle {
+                            if let Some(mut terrain_material) =
+                                terrain_materials.get_mut(terrain_material_handle)
+                            {
+                                terrain_material.extension.splat_map_texture =
+                                    chunk_data.splat_texture_handle.clone();
+                                // terrain_material.extension.splat_strength_map_texture = Some(chunk_splat_strength_texture.clone());
                             }
-
-
-                        } 
+                        }
 
                         continue;
-                    } 
-                  /*  if chunk_data.splat_strength_texture_handle == Some(handle.clone()) {
-                        //image_is_splat_strength_texture = true
+                    }
+                    /*  if chunk_data.splat_strength_texture_handle == Some(handle.clone()) {
+                    //image_is_splat_strength_texture = true
 
-                        let img = images.get_mut(&mut handle).unwrap();
+                    let img = images.get_mut(&mut handle).unwrap();
 
-                          // println!("splat strength map image format is {:?}", img.texture_descriptor.format);
+                      // println!("splat strength map image format is {:?}", img.texture_descriptor.format);
 
-                        img.texture_descriptor.format = TextureFormat::Rgba8Unorm;
-                        //  img.sampler = ImageSampler::nearest(); 
-                        img.sampler = ImageSampler::linear();   //we actually do filter the splat strength ..
-                         
-                        chunk_data.splat_strength_texture_is_loaded = true;
+                    img.texture_descriptor.format = TextureFormat::Rgba8Unorm;
+                    //  img.sampler = ImageSampler::nearest();
+                    img.sampler = ImageSampler::linear();   //we actually do filter the splat strength ..
 
-                        if let Some( terrain_material_handle ) = &  chunk_data.material_handle {
-                            if let Some(terrain_material) = terrain_materials.get_mut( terrain_material_handle ){
+                    chunk_data.splat_strength_texture_is_loaded = true;
 
-
-                            //  terrain_material.extension.splat_index_map_texture = Some(chunk_splat_index_texture.clone() );
-                              terrain_material.extension.splat_strength_map_texture =  chunk_data.splat_strength_texture_handle.clone() ;
-                       
-                            }
+                    if let Some( terrain_material_handle ) = &  chunk_data.material_handle {
+                        if let Some(terrain_material) = terrain_materials.get_mut( terrain_material_handle ){
 
 
-                        } 
+                        //  terrain_material.extension.splat_index_map_texture = Some(chunk_splat_index_texture.clone() );
+                          terrain_material.extension.splat_strength_map_texture =  chunk_data.splat_strength_texture_handle.clone() ;
 
-                            continue;
+                        }
 
-                        }*/
 
-                
+                    }
+
+                        continue;
+
+                    }*/
 
                     /*if image_is_splat_index_texture {
                         let img = images.get_mut(&mut handle).unwrap();
@@ -761,142 +645,118 @@ pub fn update_splat_image_formats(
                            println!("splat strength map image format is {:?}", img.texture_descriptor.format);
 
                          img.texture_descriptor.format = TextureFormat::Rgba16Float;
-                         
+
                         chunk_data.splat_strength_texture_is_loaded = true;
                     }*/
-
                 }
             }
 
-
-            AssetEvent::Modified { id } => {
-
-
-            }
+            AssetEvent::Modified { id: _ } => {}
 
             _ => {}
         }
     }
 }
 
-
-
 pub fn add_render_chunk_at_lod_component(
-        mut commands: Commands,
-        chunk_query: Query<(Entity, &Chunk), With<Chunk>>,
-        terrain_viewer: Query<Entity, With<TerrainViewer>>,
+    mut commands: Commands,
+    chunk_query: Query<(Entity, &Chunk), With<Chunk>>,
+    terrain_viewer: Query<Entity, With<TerrainViewer>>,
 
-        parent_query: Query<&ChildOf>,
+    parent_query: Query<&ChildOf>,
 
-        terrain_query: Query<(&TerrainData, &TerrainConfig)>,
- 
+    terrain_query: Query<(&TerrainData, &TerrainConfig)>,
 
-        global_transform_query: Query<&GlobalTransform> ,
+    global_transform_query: Query<&GlobalTransform>,
 
+    mut chunk_lod_resource: ResMut<ChunkLodResource>,
+) {
+    let terrain_viewer_entity = terrain_viewer.single().ok();
 
-       mut  chunk_lod_resource: ResMut<ChunkLodResource>
+    for (chunk_entity, chunk) in chunk_query.iter() {
+        let chunk_id = chunk.chunk_id;
 
+        let Some(chunk_parent) = parent_query.get(chunk_entity).ok() else {
+            continue;
+        };
 
-){
-
-    let  terrain_viewer_entity  = terrain_viewer.get_single().ok() ;
-
-
-    for  (chunk_entity, chunk) in chunk_query.iter(){
-
-        let chunk_id = chunk.chunk_id; 
-
-        let Some(chunk_parent) = parent_query.get(chunk_entity).ok() else {continue};
-
-         let Some((terrain_data,terrain_config)) = terrain_query.get(chunk_parent.get()).ok() else {continue};
-
-
+        let Some((_terrain_data, terrain_config)) = terrain_query.get(chunk_parent.parent()).ok()
+        else {
+            continue;
+        };
 
         let Some(chunk_xform) = global_transform_query.get(chunk_entity).ok() else {
             continue;
         };
- 
 
-        let chunk_dimensions  = terrain_config.get_chunk_dimensions() ;
+        let chunk_dimensions = terrain_config.get_chunk_dimensions();
 
-        let chunk_center = chunk_xform.translation() 
-            + Vec3::new(chunk_dimensions.x / 2.0, 0.0 , chunk_dimensions.y / 2.0  ) ; // add offset ? 
+        let chunk_center = chunk_xform.translation()
+            + Vec3::new(chunk_dimensions.x / 2.0, 0.0, chunk_dimensions.y / 2.0); // add offset ? 
 
-        
-        let Some(viewer_translation) = terrain_viewer_entity.map(|ent|  global_transform_query.get(ent).ok() ) 
-        .flatten().map(|xform| xform.translation() ) else {continue};
- 
+        let Some(viewer_translation) = terrain_viewer_entity
+            .map(|ent| global_transform_query.get(ent).ok())
+            .flatten()
+            .map(|xform| xform.translation())
+        else {
+            continue;
+        };
 
         let chunk_distance = viewer_translation.distance(chunk_center);
 
-        let lod_distance = terrain_config.lod_distance; 
+        let lod_distance = terrain_config.lod_distance;
 
-        let   lod_level =  ((chunk_distance / lod_distance) as i32).clamp(0,2);
+        let lod_level = ((chunk_distance / lod_distance) as u8)
+            .min(2)
+            .saturating_add(terrain_config.lod_level_offset);
 
-      
+        commands
+            .entity(chunk_entity)
+            .try_insert(RenderChunkAtLod(lod_level));
 
-        commands.entity(chunk_entity).try_insert( RenderChunkAtLod(lod_level as u8) );
-
-        chunk_lod_resource.all_chunk_lods.insert( chunk_id  ,  lod_level as u8 ) ;
+        chunk_lod_resource
+            .all_chunk_lods
+            .insert(chunk_id, lod_level);
 
         // put a command on all adjacent chunks that they need to be re-rendered bc their neighbors LOD changed ?  but THEIR adjacent chunks do not need to be - be sure not to cascade infinite  .
-
     }
-
-
-
-
 }
 
-
-pub fn rebuild_chunk_from_lod(
-    mut chunk_query: Query<(&Chunk, &mut ChunkData, &RenderChunkAtLod) >,
-){
-
-
-    for (chunk, mut chunk_data,  render_at_lod) in chunk_query.iter_mut(){
-
+pub fn rebuild_chunk_from_lod(mut chunk_query: Query<(&Chunk, &mut ChunkData, &RenderChunkAtLod)>) {
+    for (_chunk, mut chunk_data, render_at_lod) in chunk_query.iter_mut() {
         let render_lod = render_at_lod.0;
 
-        if chunk_data.lod_level != render_lod { 
-          
-            info!("redrawing chunk with new LOD {} {}",chunk_data.lod_level,render_lod);
-              chunk_data.lod_level = render_lod;
-               chunk_data.chunk_state = ChunkState::Init;  //flag the chunk as needing rebuild
+        if chunk_data.lod_level != render_lod {
+            info!(
+                "redrawing chunk with new LOD {} {}",
+                chunk_data.lod_level, render_lod
+            );
+            chunk_data.lod_level = render_lod;
+            chunk_data.chunk_state = ChunkState::Init; //flag the chunk as needing rebuild
         }
-
-
     }
-
-
-
 }
 
 pub fn reset_chunk_height_data(
-    mut commands: Commands,
-    asset_server: Res<AssetServer>,
-    mut images: ResMut<Assets<Image>>,
+    _commands: Commands,
+    _asset_server: Res<AssetServer>,
+    _images: ResMut<Assets<Image>>,
 
-    chunk_height_maps: Res <ChunkHeightMapResource>,
+    _chunk_height_maps: Res<ChunkHeightMapResource>,
 
     mut chunk_query: Query<(Entity, &Chunk, &mut ChunkData, &ChildOf, &Children)>,
 ) {
-    for (chunk_entity, chunk, mut chunk_data, terrain_entity, children) in chunk_query.iter_mut() {
+    for (_chunk_entity, _chunk, mut chunk_data, _terrain_entity, _children) in
+        chunk_query.iter_mut()
+    {
         if chunk_data.height_map_image_data_load_status == TerrainImageDataLoadStatus::NeedsReload {
-            
-
             chunk_data.chunk_state = ChunkState::Init; // change me ?
-                                                       //chunk_data.height_map_image_data_load_status = TerrainImageDataLoadStatus::NotLoaded;
- 
+            //chunk_data.height_map_image_data_load_status = TerrainImageDataLoadStatus::NotLoaded;
+
             chunk_data.height_map_image_data_load_status = TerrainImageDataLoadStatus::Loaded;
         }
     }
 }
-
- 
-
-
-
 
 pub fn build_chunk_height_data(
     //mut commands: Commands,
@@ -907,98 +767,65 @@ pub fn build_chunk_height_data(
 
     mut chunk_query: Query<(Entity, &Chunk, &mut ChunkData, &ChildOf)>,
 ) {
-
-
-
-    for (chunk_entity, chunk, mut chunk_data, terrain_entity) in chunk_query.iter_mut() {
-
-
+    for (_chunk_entity, chunk, mut chunk_data, _terrain_entity) in chunk_query.iter_mut() {
         if chunk_data.height_map_image_data_load_status == TerrainImageDataLoadStatus::NotLoaded {
-            let height_map_image: &mut Image = match &chunk_data.height_map_image_handle {
+            let mut height_map_image = match &chunk_data.height_map_image_handle {
                 Some(height_map_handle) => {
                     let height_map_loaded = asset_server.get_load_state(height_map_handle);
 
- 
-                 
- 
-                    if height_map_loaded.is_some_and(|st|  st.is_loaded() ){
-                       images.get_mut (height_map_handle).unwrap()
-                    }else {
-                        continue ; 
- 
+                    if height_map_loaded.is_some_and(|st| st.is_loaded()) {
+                        images.get_mut(height_map_handle).unwrap()
+                    } else {
+                        continue;
                     }
-
-                   
                 }
                 None => continue,
             };
 
- 
-
-            //this is causing crashes i believe 
-
-            let chunk_id = chunk.chunk_id; 
-
-                info!("loading height map {} from disk - io intensive ... ", chunk_id);
- 
-            //make sure height image descriptor is correct here (force) 
-            height_map_image.sampler = ImageSampler::nearest();
-
-
- 
-            //maybe we can do this in a thread since it is quite cpu intense ?
-            let loaded_heightmap_data_result = HeightMapU16::load_from_image(height_map_image);
-
-            
-            match loaded_heightmap_data_result {
-                Ok(loaded_heightmap_data) => {
-                    
-                 
-                    chunk_height_maps
-                        .chunk_height_maps
-                        .insert(chunk.chunk_id,  *loaded_heightmap_data );
-                   
+            // Bevy expands grayscale PNG16 into RGBA16. The terrain shader uses
+            // texture_2d<u32>, so changing just the sampler or stride is insufficient.
+            if height_map_image.texture_descriptor.format == TextureFormat::Rgba16Unorm {
+                let data = height_map_image
+                    .data
+                    .as_mut()
+                    .expect("heightmap pixel data");
+                let pixels = data.len() / 8;
+                for i in 0..pixels {
+                    data.copy_within(i * 8..i * 8 + 2, i * 2);
                 }
-                Err(e) => {
-                    println!("{}", e);
-                }
+                data.truncate(pixels * 2);
+                height_map_image.texture_descriptor.format = TextureFormat::R16Uint;
             }
-
-            //we can let go of the height map image handle now that we loaded our heightmap data from it
-            //terrain_data.height_map_image_handle = None;
+            height_map_image.sampler = ImageSampler::nearest();
+            let heights = HeightMapU16::load_from_image(&height_map_image)
+                .unwrap_or_else(|_| panic!("invalid heightmap for chunk {}", chunk.chunk_id));
+            chunk_height_maps
+                .chunk_height_maps
+                .insert(chunk.chunk_id, *heights);
             chunk_data.height_map_image_data_load_status = TerrainImageDataLoadStatus::Loaded;
-           
-             info!("finished loading height map {} from disk  . ", chunk_id);
-
         }
     }
-} 
-
-
-
-#[derive(Event)] 
-pub struct TerrainImageDataNeedsReload;
-
-fn handle_trigger_terrain_image_data_needs_reload(
-
-    trigger: Trigger<  TerrainImageDataNeedsReload >,
-
-    mut chunk_data_query: Query<&mut ChunkData>
-
-){
-
-
-    let chunk_entity = trigger.target(); 
-
-
-    let Some(mut chunk_data) = chunk_data_query.get_mut(chunk_entity ).ok() else {return };
-
-
-    chunk_data.height_map_image_data_load_status = TerrainImageDataLoadStatus::NeedsReload;
-
 }
 
+#[derive(EntityEvent)]
+pub struct TerrainImageDataNeedsReload {
+    #[event_target]
+    pub entity: Entity,
+}
 
+fn handle_trigger_terrain_image_data_needs_reload(
+    trigger: On<TerrainImageDataNeedsReload>,
+
+    mut chunk_data_query: Query<&mut ChunkData>,
+) {
+    let chunk_entity = trigger.entity;
+
+    let Some(mut chunk_data) = chunk_data_query.get_mut(chunk_entity).ok() else {
+        return;
+    };
+
+    chunk_data.height_map_image_data_load_status = TerrainImageDataLoadStatus::NeedsReload;
+}
 
 /*
 const MAX_CONCURRENT_HEIGHTMAP_LOADS: usize = 1; // Limit to only one heightmap load at a time
@@ -1073,9 +900,6 @@ pub fn build_chunk_height_data(
     }
 }*/
 
-
- 
- 
 /*
 On initialization of terrain entity, the chunk entities should be spawned and they should just remain there forever !!!
  */
@@ -1085,172 +909,41 @@ pub fn build_chunk_meshes(
     mut commands: Commands,
     terrain_query: Query<(&TerrainConfig, &TerrainData)>,
 
-    mut chunk_query: Query<(Entity, &Chunk, &mut ChunkData, &ChildOf, &Visibility, Option<&RenderChunkAtLod> )>,
-
-    chunk_height_maps: ResMut<ChunkHeightMapResource>,
-
+    mut chunk_query: Query<(Entity, &Chunk, &mut ChunkData, &ChildOf, &Visibility)>,
+    chunk_height_maps: Res<ChunkHeightMapResource>,
     mut chunk_mesh_build_task_counter_resource: ResMut<ChunkMeshBuildTaskCounterResource>,
-
-         chunk_lod_resource: Res<ChunkLodResource>
-
-   // chunk_build_tasks_query: Query<Entity,With<MeshBuilderTask>>
-    // mut chunk_data_query: Query<( &mut ChunkData )>,
 ) {
-
-   
-   
-
-
-
-
-    for (chunk_entity, chunk, mut chunk_data, terrain_entity, visibility, render_at_lod) in chunk_query.iter_mut()
-    {
-
-         if chunk_mesh_build_task_counter_resource.active_build_tasks >= MAX_CONCURRENT_CHUNK_BUILD_TASKS {
-            warn!("max concurrent terrain chunk build tasks reached");
-            println!("max concurrent terrain chunk build tasks reached");
-            continue;
+    for (chunk_entity, chunk, mut chunk_data, terrain_entity, visibility) in &mut chunk_query {
+        if chunk_mesh_build_task_counter_resource.active_build_tasks
+            >= MAX_CONCURRENT_CHUNK_BUILD_TASKS
+        {
+            break;
         }
-
-
-
         if chunk_data.chunk_state == ChunkState::Init {
-            let terrain_entity_id = terrain_entity.parent();
-            if terrain_query.get(terrain_entity_id).is_ok() == false {
+            let Ok((terrain_config, _)) = terrain_query.get(terrain_entity.parent()) else {
+                continue;
+            };
+            if !chunk_data.splat_texture_is_loaded {
                 continue;
             }
-            let (terrain_config, terrain_data) = terrain_query.get(terrain_entity_id).unwrap();
-
-            let height_map_data = chunk_height_maps.chunk_height_maps.get(&chunk.chunk_id); // &chunk_data.height_map_data.clone();
-
-            if height_map_data.is_none() {
-                warn!("chunk is missing height map data .");
-                continue;
-            }
-
-            if chunk_data.height_map_image_handle.is_none() {
-                warn!("chunk is missing height map _image_handle .");
-                continue;
-            }
-
-            if chunk_data.splat_texture_handle.is_none() {
-                warn!("chunk is missing splat_image_handle .");
-                continue;
-            }
-
             if visibility == Visibility::Hidden {
                 //do not do the intensive calculations to build a chunk mesh until it is 'visible' -- this speeds up initial map loading
                 continue;
             }
 
-            info!("build chunk mesh {:?}  ", chunk_entity);
-
-            let thread_pool = AsyncComputeTaskPool::get();
-
-
-            let chunk_rows = terrain_config.chunk_rows;
-            let terrain_dimensions = terrain_config.terrain_dimensions;
+            let Some(sub_heightmap) =
+                stitched_heightmap(chunk.chunk_id, terrain_config, &chunk_height_maps)
+            else {
+                continue;
+            };
             let height_scale = terrain_config.height_scale;
-
-            let height_map_subsection_pct = [[0.0, 0.0], [1.0, 1.0]]; //we use this now since each height map represents its entire chunks topology
-
-            //sample me and build triangle data !!
-
-            // might use lots of RAM ? idk ..
-            //maybe we subsection first and THEN build the mesh!  oh well... anyways
-            let height_map_data_ref =   height_map_data.as_ref().unwrap()  ;
-
-            //chunk_data.lod_level = render_at_lod.0;
-
             let lod_level = chunk_data.lod_level;
-
-            let chunk_uv = Vec4::new(
-                //tell the shader how to use the height map for this chunk
-                height_map_subsection_pct[0][0],
-                height_map_subsection_pct[0][1],
-                height_map_subsection_pct[1][0],
-                height_map_subsection_pct[1][1],
-            );
-
-            let chunk_id_clone = chunk.chunk_id.clone();
-
-            //  let chunk_coords = ChunkCoords::from_chunk_id(chunk_id_clone, chunk_rows);
-
-            let (stitch_data_x_row, stitch_data_y_col) = compute_stitch_data(
-                chunk_id_clone,
-                chunk_rows,
-                terrain_dimensions,
-                &chunk_height_maps.chunk_height_maps,
-            );
-
-            if stitch_data_x_row.is_none() || stitch_data_y_col.is_none() {
-                return;
-            }
-
-            //for now, add the unstitched data..
-      /*      commands.entity(chunk_entity).insert(CachedHeightmapData {
-                heightmap_data: height_map_data_ref.to_vec(),
-            });*/
-
-            //these three LOC really take no time at all
- 
-          //  let mut sub_heightmap = (height_map_data_ref.to_vec());
-           // let mut sub_heightmap = Box::new(height_map_data_ref.to_vec());  //use heap not stack 
- 
-            let mut sub_heightmap =  height_map_data_ref.to_vec() ;
- 
-
-            stitch_data_x_row.map(|x_row| sub_heightmap.append_x_row(x_row));
-            stitch_data_y_col.map(|y_col| sub_heightmap.append_y_col(y_col));
-
-            /*
-            commands.entity(chunk_entity).insert(
-                CachedHeightmapData {
-                    heightmap_data: sub_heightmap.0.clone()
-                }
-            );  */
-
-            // This is not right for some of the edge chunks -- their
-
+            let chunk_uv = Vec4::new(0., 0., 1., 1.);
             chunk_data.chunk_state = ChunkState::Building;
-
-            let use_greedy_mesh = terrain_config.use_greedy_mesh;
-
-            let adjacent_chunk_lods: HashMap<CardinalDirection, u8> = chunk_lod_resource.get_adjacent_chunk_lods (  chunk.chunk_id  , chunk_rows); 
-
-            let task = thread_pool.spawn(async move {
-                info!("trying to build premesh");
-
-                //we add the +1 for stitching data
-                let sub_texture_dim = [
-                    terrain_dimensions.x / chunk_rows as f32 + 1.0,
-                    terrain_dimensions.y / chunk_rows as f32 + 1.0,
-                ];
-
-
- 
-             
-
-                let mesh = match use_greedy_mesh {
-                    true => PreMesh::from_heightmap_subsection_greedy(
-                        &sub_heightmap,
-                        height_scale,
-                        lod_level,
-                        sub_texture_dim,
-                        adjacent_chunk_lods
-                    ),
-
-                    false => PreMesh::from_heightmap_subsection(
-                        &sub_heightmap,
-                        height_scale,
-                        lod_level,
-                        sub_texture_dim,
-                        adjacent_chunk_lods
-                    ),
-                }
-                .build();
-
-                info!("built premesh   ");
+            let greedy = terrain_config.use_greedy_mesh;
+            let task = AsyncComputeTaskPool::get().spawn(async move {
+                let mesh = PreMesh::from_heightmap(&sub_heightmap, height_scale, lod_level, greedy)
+                    .build();
 
                 BuiltChunkMeshData {
                     chunk_entity_id: chunk_entity.clone(),
@@ -1264,136 +957,86 @@ pub fn build_chunk_meshes(
             // Spawn new entity and add our new task as a component
             commands.spawn(MeshBuilderTask(task));
 
-            chunk_mesh_build_task_counter_resource.active_build_tasks += 1 ;
+            chunk_mesh_build_task_counter_resource.active_build_tasks += 1;
         }
     }
 }
 
-#[derive(Component)]
-pub struct StartedTask;
-
-
-/*
-#[derive(Component)]
-pub struct TaskFailed;
-
-
-  fn handle_failed_tasks(
-    mut commands: Commands,
-      chunk_build_tasks: Query<(Entity, &  MeshBuilderTask), With <TaskFailed>> ) {
-
-    for (task_entity, &task) in chunk_build_tasks.iter(){
-
-        if let Some(mut cmd) = commands.get_entity( task_entity ){
-
-             cmd .despawn();  //despawn the task 
-
-             chunk_mesh_build_task_counter_resource.active_build_tasks -= 1 ;
-
-
-        }
-
-    }
-
-
-}*/
-
 pub fn finish_chunk_build_tasks(
     mut commands: Commands,
-    mut chunk_build_tasks: Query<(Entity, &mut MeshBuilderTask), Without<StartedTask>>, //&Chunk, &mut ChunkData, &Parent,
+    mut chunk_build_tasks: Query<(Entity, &mut MeshBuilderTask)>,
 
     mut chunk_query: Query<(Entity, &Chunk, &mut ChunkData, &ChildOf)>, //&Chunk, &mut ChunkData, &Parent,
 
     chunk_with_children_query: Query<&Children, With<ChunkData>>,
 
-     chunk_mesh_query: Query<Entity, With<TerrainChunkMesh>>,
+    chunk_mesh_query: Query<Entity, With<TerrainChunkMesh>>,
 
     mut meshes: ResMut<Assets<Mesh>>,
 
     terrain_query: Query<(&TerrainData, &TerrainConfig)>,
     mut terrain_materials: ResMut<Assets<TerrainMaterialExtension>>,
 
-     mut chunk_mesh_build_task_counter_resource: ResMut<ChunkMeshBuildTaskCounterResource>,
+    mut chunk_mesh_build_task_counter_resource: ResMut<ChunkMeshBuildTaskCounterResource>,
 ) {
     //chunk, mut chunk_data,  terrain_entity,
 
     for (entity, mut task) in &mut chunk_build_tasks {
-
-        commands.entity(entity).insert(StartedTask);
-
         if let Some(built_chunk_mesh_data) = future::block_on(future::poll_once(&mut task.0)) {
-            // Add our new PbrBundle of components to our tagged entity
-
+            commands.entity(entity).despawn();
+            chunk_mesh_build_task_counter_resource.active_build_tasks -= 1;
             let chunk_entity_id = built_chunk_mesh_data.chunk_entity_id;
-
-            if chunk_query.get_mut(chunk_entity_id).is_ok() == false {
-
-               
-
-                warn!( "unable to complete mesh builder task: chunk entity is broken" );
-
-
-                commands.entity(entity).despawn();  //despawn the task  
-                chunk_mesh_build_task_counter_resource.active_build_tasks -= 1 ;
-
-
+            let Ok((_, _, mut chunk_data, terrain_entity)) = chunk_query.get_mut(chunk_entity_id)
+            else {
+                continue;
+            };
+            // An older worker can complete after a camera move. Never replace
+            // the new mesh (or its pending request) with the old detail level.
+            if chunk_data.lod_level != built_chunk_mesh_data.lod_level {
                 continue;
             }
-            let (chunk_entity, chunk, mut chunk_data, terrain_entity) =
-                chunk_query.get_mut(chunk_entity_id).unwrap();
-
-            let terrain_entity_id = terrain_entity.parent();
-
+            let Ok((terrain_data, terrain_config)) = terrain_query.get(terrain_entity.parent())
+            else {
+                continue;
+            };
             let chunk_uv = built_chunk_mesh_data.chunk_uv;
-            let mesh = built_chunk_mesh_data.mesh ;
+            let mesh = built_chunk_mesh_data.mesh;
 
             //despawn any old mesh children on this chunk
             if let Ok(chunk_children) = chunk_with_children_query.get(chunk_entity_id) {
                 for child in chunk_children.iter() {
-                    if chunk_mesh_query.get( child ).ok().is_some(){
-                           // commands.entity(child).despawn_recursive();
-                            commands.entity(child).insert( DespawnMarker );
-                        }
+                    if chunk_mesh_query.get(child).ok().is_some() {
+                        // commands.entity(child).despawn_recursive();
+                        commands.entity(child).insert(DespawnMarker);
                     }
+                }
             }
 
-            //careful w this unwrap
-            if terrain_query.get(terrain_entity_id).is_ok() == false {
-
-                warn!( "unable to complete mesh builder task: chunk entity terrain parent is broken" );
-                commands.entity(entity).despawn();  //despawn the task  
-                chunk_mesh_build_task_counter_resource.active_build_tasks -= 1 ;
-
-                continue;
-            }
-
-            let (terrain_data, terrain_config) = terrain_query.get(terrain_entity_id).unwrap();
-            let color_texture_expansion_factor =  terrain_config.texture_uv_expansion_factor;
+            let color_texture_expansion_factor = terrain_config.texture_uv_expansion_factor;
 
             let diffuse_texture = terrain_data.get_diffuse_texture_image().clone();
-            let secondary_diffuse_texture = terrain_data.get_secondary_diffuse_texture_image().clone(); 
+            let secondary_diffuse_texture =
+                terrain_data.get_secondary_diffuse_texture_image().clone();
             let normal_texture = terrain_data.get_normal_texture_image().clone();
             let blend_height_texture = terrain_data.get_blend_height_texture_image().clone();
 
             let splat_map_texture = chunk_data.get_splat_texture_image().clone();
-         //   let splat_strength_map_texture = chunk_data.get_splat_strength_texture_image().clone();
+            //   let splat_strength_map_texture = chunk_data.get_splat_strength_texture_image().clone();
 
             let height_map_texture = chunk_data.get_height_map_texture_image().clone();
 
-            let hsv_noise_texture = chunk_data.hsv_noise_texture.clone(); 
-            let cel_mask_texture = chunk_data.cel_mask_texture.clone(); 
-          
+            let hsv_noise_texture = chunk_data.hsv_noise_texture.clone();
+            let cel_mask_texture = chunk_data.cel_mask_texture.clone();
 
             let chunk_terrain_material: Handle<TerrainMaterialExtension> =
                 terrain_materials.add(ExtendedMaterial {
                     base: StandardMaterial {
                         // can be used in forward or deferred mode.
-                       // opaque_render_method: OpaqueRendererMethod::Auto,
-                       // alpha_mode: AlphaMode::Mask(0.1),
-
+                        // opaque_render_method: OpaqueRendererMethod::Auto,
+                        // alpha_mode: AlphaMode::Mask(0.1),
                         reflectance: 0.05,
                         perceptual_roughness: 0.9,
-                    //    specular_transmission: 0.1, //kills the depth buffer
+                        //    specular_transmission: 0.1, //kills the depth buffer
 
                         // in deferred mode, only the PbrInput can be modified (uvs, color and other material properties),
                         // in forward mode, the output can also be modified after lighting is applied.
@@ -1404,42 +1047,38 @@ pub fn finish_chunk_build_tasks(
                     },
                     extension: TerrainMaterial {
                         chunk_uniforms: ChunkMaterialUniforms {
-                            color_texture_expansion_factor , //why wont this apply to shader properly ?
+                            color_texture_expansion_factor, //why wont this apply to shader properly ?
                             chunk_uv,
                         },
                         tool_preview_uniforms: ToolPreviewUniforms::default(),
                         diffuse_texture: diffuse_texture,
-                        secondary_diffuse_texture: secondary_diffuse_texture, 
+                        secondary_diffuse_texture: secondary_diffuse_texture,
                         normal_texture: normal_texture,
-                        blend_height_texture: blend_height_texture, 
+                        blend_height_texture: blend_height_texture,
 
                         splat_map_texture: splat_map_texture,
 
-                    //    splat_strength_map_texture: splat_strength_map_texture, 
-
+                        //    splat_strength_map_texture: splat_strength_map_texture,
                         hsv_noise_texture,
-                        cel_mask_texture, 
-                       
+                        cel_mask_texture,
 
-                      //  splat_texture: splat_texture.clone(),
+                        //  splat_texture: splat_texture.clone(),
                         height_map_texture: height_map_texture.clone(),
                         ..default()
                     },
                 });
 
-            
-
             let terrain_mesh_handle = meshes.add(mesh);
 
-            //now using required_components instead of bundles 
+            //now using required_components instead of bundles
             let mesh_bundle = commands
-                .spawn_empty().insert( (
+                .spawn_empty()
+                .insert((
                     Transform::from_xyz(0.0, 0.0, 0.0),
-                    Mesh3d( terrain_mesh_handle),
-                    MeshMaterial3d ( chunk_terrain_material.clone() ), 
-                    TerrainChunkMesh {}
-                  ) ) 
-                 
+                    Mesh3d(terrain_mesh_handle),
+                    MeshMaterial3d(chunk_terrain_material.clone()),
+                    TerrainChunkMesh {},
+                ))
                 .id();
 
             chunk_data.material_handle = Some(chunk_terrain_material);
@@ -1448,24 +1087,32 @@ pub fn finish_chunk_build_tasks(
             chunk_entity_commands.add_child(mesh_bundle);
 
             chunk_data.chunk_state = ChunkState::FullyBuilt;
-
-            println!("chunk fully built ");
-
-             commands.entity(entity).despawn();  //despawn the task  
-             chunk_mesh_build_task_counter_resource.active_build_tasks -= 1 ;
         }
     }
 }
 
 pub fn update_tool_uniforms(
-    terrain_chunk_mesh_query: Query<&MeshMaterial3d<TerrainMaterialExtension>, With<TerrainChunkMesh>>,
+    terrain_chunk_mesh_query: Query<
+        &MeshMaterial3d<TerrainMaterialExtension>,
+        With<TerrainChunkMesh>,
+    >,
 
     mut terrain_materials: ResMut<Assets<TerrainMaterialExtension>>,
 
     tool_preview_resource: Res<ToolPreviewResource>,
 ) {
     for mat_handle in terrain_chunk_mesh_query.iter() {
-        if let Some(mat) = terrain_materials.get_mut(mat_handle) {
+        let Some(mat) = terrain_materials.get(mat_handle) else {
+            continue;
+        };
+        let u = &mat.extension.tool_preview_uniforms;
+        if u.tool_coordinates == tool_preview_resource.tool_coordinates
+            && u.tool_radius == tool_preview_resource.tool_radius
+            && u.tool_color == tool_preview_resource.tool_color
+        {
+            continue;
+        }
+        if let Some(mut mat) = terrain_materials.get_mut(mat_handle) {
             mat.extension.tool_preview_uniforms.tool_coordinates =
                 tool_preview_resource.tool_coordinates;
             mat.extension.tool_preview_uniforms.tool_color = tool_preview_resource.tool_color;
@@ -1475,78 +1122,34 @@ pub fn update_tool_uniforms(
 }
 
 pub fn update_chunk_visibility(
-    terrain_query: Query<(&TerrainConfig, &TerrainData)>,
-
-    mut chunk_query: Query<(
-        &Chunk,
-        &mut ChunkData,
-        &ChildOf,
-        &GlobalTransform,
-        &mut Visibility,
-    )>,
-
-    terrain_viewer: Query<&GlobalTransform, With<TerrainViewer>>,
+    terrains: Query<&TerrainConfig>,
+    mut chunks: Query<(&ChildOf, &GlobalTransform, &mut Visibility), With<Chunk>>,
+    viewer: Query<&GlobalTransform, With<TerrainViewer>>,
 ) {
-    let viewer = terrain_viewer.single();
-
-    let viewer_location: Vec3 = match viewer {
-        Ok(view) => view.translation(),
-        // FIX: probably should log a warning if there are multiple (or no) viewers, rather than just setting to the origin
-        Err(_e) => Vec3::new(0.0, 0.0, 0.0),
-    };
-
-    for (chunk, mut chunk_data, parent_entity, chunk_transform, mut chunk_visibility) in
-        chunk_query.iter_mut()
-    {
-        if let Ok((terrain_config, terrain_data)) = terrain_query.get(parent_entity.get()) {
-            //  let render_distance_chunks:i32  = terrain_config.get_chunk_render_distance() as i32 ; //make based on render dist
-            let lod_level_distance: f32 = terrain_config.get_chunk_lod_distance();
-            let lod_level_offset: u8 = terrain_config.lod_level_offset;
-
-            //calc chunk world loc and use to calc the lod
-            let chunk_world_location = chunk_transform.translation();
-
-            let distance_to_chunk: f32 = chunk_world_location.distance(viewer_location);
-
-            /*let lod_level: u8 = match distance_to_chunk {
-                dist => {
-                    if dist > lod_level_distance * 2.0 {
-                        2
-                    } else if dist > lod_level_distance {
-                        1
-                    } else {
-                        0
-                    }
-                }
-            } + lod_level_offset;*/
-
-           // chunk_data.lod_level = lod_level_offset; // for now
-
-            let max_render_distance = terrain_config.get_max_render_distance();
-
-            let should_be_visible = distance_to_chunk <= max_render_distance;
-
-            *chunk_visibility = match should_be_visible {
-                true => Visibility::Inherited,
-                false => Visibility::Hidden,
-            };
-        }
+    let eye = viewer
+        .single()
+        .map_or(Vec3::ZERO, GlobalTransform::translation);
+    for (parent, transform, mut visibility) in &mut chunks {
+        let Ok(config) = terrains.get(parent.parent()) else {
+            continue;
+        };
+        let min = transform.translation().xz();
+        let nearest = eye.xz().clamp(min, min + config.get_chunk_dimensions());
+        visibility.set_if_neq(
+            if eye.xz().distance_squared(nearest) <= config.render_distance.powi(2) {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            },
+        );
     }
 }
 
-fn despawn_chunks(
-    mut commands: Commands,
-    chunks_query: Query<Entity, With<DespawnMarker>>,
-){
-
+fn despawn_chunks(mut commands: Commands, chunks_query: Query<Entity, With<DespawnMarker>>) {
     for ent in chunks_query.iter() {
-
-
-        if let Ok(mut cmd) = commands.get_entity( ent ){
-
-            cmd.despawn_recursive();
+        if let Ok(mut cmd) = commands.get_entity(ent) {
+            cmd.despawn();
         }
-
     }
 }
 
@@ -1627,103 +1230,79 @@ where
     }
 }
 
-/*
-
-    Attempts to look at adjacent height maps to return stitch data
-
-
-    THIS IS BUSTED 
-*/
-pub fn compute_stitch_data(
-    chunk_id: u32,
-    chunk_rows: u32,
-    terrain_dimensions: Vec2,
-    chunk_height_maps: &HashMap<u32,  HeightMapU16>,
-) -> (Option<Vec<u16>>, Option<Vec<u16>>) {
-    let chunk_coords = ChunkCoords::from_chunk_id(chunk_id, chunk_rows);
-
-    let stitch_chunk_id_pos_x =
-        ChunkCoords::new(chunk_coords.x() + 1, chunk_coords.y()).get_chunk_index(chunk_rows);
-    let stitch_chunk_id_pos_y =
-        ChunkCoords::new(chunk_coords.x(), chunk_coords.y() + 1).get_chunk_index(chunk_rows);
-
-    println!(
-        "chunk id ... {} {} {} ",
-        chunk_id, stitch_chunk_id_pos_x, stitch_chunk_id_pos_y
-    );
-
-    let stitch_chunk_id_pos_x_y_corner =
-        ChunkCoords::new(chunk_coords.x() + 1, chunk_coords.y() + 1).get_chunk_index(chunk_rows);
-
-    let max_chunk_id_plus_one = chunk_rows * chunk_rows;
-
-    let stitch_data_x_row: Option<Vec<u16>>;
-
-    let stitch_data_y_col: Option<Vec<u16>>;
-
-    let stitch_data_x_y_corner: Option<u16>;
-
-    let chunk_dimensions = [
-        terrain_dimensions.x as u32 / chunk_rows,
-        terrain_dimensions.y as u32 / chunk_rows,
-    ];
-
-    if let Some(chunk_height_data) = chunk_height_maps.get(&stitch_chunk_id_pos_x_y_corner) {
-        stitch_data_x_y_corner = Some(chunk_height_data [0][0]);
+/// Build a worker-owned tile with the first column, row and corner of the
+/// neighbours. Clamp at world borders; never wrap the right edge to the next row.
+pub(crate) fn stitched_heightmap(
+    id: u32,
+    config: &TerrainConfig,
+    maps: &ChunkHeightMapResource,
+) -> Option<HeightMapU16> {
+    let n = config.chunk_rows;
+    let east = id % n + 1 < n;
+    let south = id / n + 1 < n;
+    let tiles = &maps.chunk_height_maps;
+    let tile = tiles.get(&id)?;
+    let right = if east { tiles.get(&(id + 1))? } else { tile };
+    let bottom = if south { tiles.get(&(id + n))? } else { tile };
+    let corner = if east && south {
+        tiles.get(&(id + n + 1))?
+    } else if east {
+        right
     } else {
-        stitch_data_x_y_corner = Some(0);
+        bottom
+    };
+    let width = tile.first()?.len();
+    let depth = tile.len();
+    let x = if east { 0 } else { width.checked_sub(1)? };
+    let z = if south { 0 } else { depth - 1 };
+    let mut result = Vec::with_capacity(depth + 1);
+    for row in 0..=depth {
+        let (values, edge) = if row == depth {
+            (bottom.get(z)?, corner.get(z)?)
+        } else {
+            (&tile[row], right.get(row)?)
+        };
+        if values.len() != width {
+            return None;
+        }
+        let mut stitched = Vec::with_capacity(width + 1);
+        stitched.extend_from_slice(values);
+        stitched.push(*edge.get(x)?);
+        result.push(stitched);
     }
+    Some(result)
+}
 
-// chunk_height_data [y][x]
-// this applies  a stitch along the X axis - should pull all values along X axis
-    if let Some(chunk_height_data) = chunk_height_maps.get(&stitch_chunk_id_pos_x) {
-        let mut final_vec = Vec::new();
-        for i in 0..chunk_dimensions.x() as usize {
-            final_vec.push(chunk_height_data [i][0]);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rectangular_tiles_wait_for_the_diagonal_and_clamp_world_edges() {
+        let config = TerrainConfig {
+            chunk_rows: 2,
+            ..default()
+        };
+        let mut maps = ChunkHeightMapResource::default();
+        for id in 0..3 {
+            let h = id as u16 * 10;
+            maps.chunk_height_maps
+                .insert(id, vec![vec![h, h + 1, h + 2], vec![h + 3, h + 4, h + 5]]);
         }
-        // final_vec.push(stitch_data_x_y_corner.unwrap_or(0)) ;
-        stitch_data_x_row = Some(final_vec);
-    } else {
-        println!("WARN no height data for {:?}", stitch_chunk_id_pos_x);
-
-        if stitch_chunk_id_pos_x < max_chunk_id_plus_one {
-            return (None, None);
-        }; //prevents loading race cond issue with stitching
-
-        let mut final_vec = Vec::new();
-        for _ in 0..chunk_dimensions.x() as usize {
-            final_vec.push(0);
-        }
-
-        //final_vec.push(stitch_data_x_y_corner.unwrap_or(0)); // the corner corner --gotta fix me some how ?? - try to read diag chunk
-
-
-        stitch_data_x_row = Some(final_vec);
+        assert!(stitched_heightmap(0, &config, &maps).is_none());
+        maps.chunk_height_maps
+            .insert(3, vec![vec![30, 31, 32], vec![33, 34, 35]]);
+        assert_eq!(
+            stitched_heightmap(0, &config, &maps).unwrap(),
+            [[0, 1, 2, 10], [3, 4, 5, 13], [20, 21, 22, 30]]
+        );
+        assert_eq!(
+            stitched_heightmap(1, &config, &maps).unwrap(),
+            [[10, 11, 12, 12], [13, 14, 15, 15], [30, 31, 32, 32]]
+        );
+        assert_eq!(
+            stitched_heightmap(3, &config, &maps).unwrap()[2],
+            [33, 34, 35, 35]
+        );
     }
-
-
-// this applies  a stitch along the Y axis - should pull all values along y axis
-    if let Some(chunk_height_data) = chunk_height_maps.get(&stitch_chunk_id_pos_y) {
-        let mut final_vec = Vec::new();
-        for i in 0..chunk_dimensions.y() as usize {
-            final_vec.push(chunk_height_data [0][i]);
-        }
-        final_vec.push(stitch_data_x_y_corner.unwrap_or(0)); // the corner corner --gotta fix me some how ?? - try to read diag chunk
-        stitch_data_y_col = Some(final_vec);
-    } else {
-        println!("WARN no height data for {:?}", stitch_chunk_id_pos_y);
-        if stitch_chunk_id_pos_y < max_chunk_id_plus_one {
-            return (None, None);
-        }; //prevents loading race cond issue with stitching
-
-        let mut final_vec = Vec::new();
-        for _ in 0..chunk_dimensions.y() as usize {
-            final_vec.push(0);
-        }
-        final_vec.push(stitch_data_x_y_corner.unwrap_or(0)); // the corner corner --gotta fix me some how ?? - try to read diag chunk
-
-        stitch_data_y_col = Some(final_vec);
-    }
-
-    (stitch_data_x_row, stitch_data_y_col)
 }

@@ -1,8 +1,8 @@
-use std::io::BufWriter;
-use std::fs::File;
-use std::path::Path;
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
+use std::fs::File;
+use std::io::BufWriter;
+use std::path::Path;
 
 use thiserror::Error;
 
@@ -18,19 +18,17 @@ pub enum HeightMapError {
 
 pub type HeightMapU16 = Vec<Vec<u16>>;
 
- 
-
- // height data is in format [y][x]  
+// height data is in format [y][x]
 
 pub trait HeightMap {
     fn load_from_image(image: &Image) -> Result<Box<Self>, HeightMapError>;
-    fn save_heightmap_to_image<P>(&self,  save_file_path: P ) where  P:AsRef<Path>;
+    fn save_heightmap_to_image<P>(&self, save_file_path: P)
+    where
+        P: AsRef<Path>;
 
-      fn append_x_row(&mut self, row: Vec<u16>);
+    fn append_x_row(&mut self, row: Vec<u16>);
     fn append_y_col(&mut self, col: Vec<u16>);
-
 }
-
 
 impl HeightMap for HeightMapU16 {
     fn load_from_image(image: &Image) -> Result<Box<Self>, HeightMapError> {
@@ -40,56 +38,25 @@ impl HeightMap for HeightMapU16 {
         let format = image.texture_descriptor.format;
 
         if format != TextureFormat::R16Uint {
-            println!("heightmap: wrong format {:?}", format);
             return Err(HeightMapError::LoadingError);
         }
- 
-
-
-        let mut height_map = Vec::with_capacity(height);
-
-
-        let image_data = match &image.data {
-
-            Some( d ) => d ,
-
-            None  => return Err( HeightMapError::LoadingError )
-
-        };
-
-        let mut data_iter = image_data.chunks_exact(2);
-
-
-
-
-
-
-        for _ in 0..height {
-            let mut row = Vec::with_capacity(width);
-
-            for _ in 0..width {
-                if let Some([b1, b2]) = data_iter.next() {
-                    let height_value = u16::from_le_bytes([*b1, *b2]);
-                    row.push(height_value);
-                } else {
-                    println!("heightmap: unexpected end of data");
-                    return Err(HeightMapError::LoadingError);
-                }
-            }
-
-            height_map.push(row);
+        let data = image.data.as_deref().ok_or(HeightMapError::LoadingError)?;
+        if data.len() != width * height * 2 {
+            return Err(HeightMapError::LoadingError);
         }
-
-
-
-        Ok(Box::new(height_map))
+        let rows = data.chunks_exact(width * 2).map(|row| {
+            row.chunks_exact(2)
+                .map(|texel| u16::from_le_bytes([texel[0], texel[1]]))
+                .collect()
+        });
+        Ok(Box::new(rows.collect()))
     }
 
-
-    fn save_heightmap_to_image<P>(&self,  save_file_path: P ) where  P: AsRef<Path>,
-    { 
-  
-       let chunk_height_data = self ;
+    fn save_heightmap_to_image<P>(&self, save_file_path: P)
+    where
+        P: AsRef<Path>,
+    {
+        let chunk_height_data = self;
 
         // Assuming chunk_height_data is a Vec<Vec<u16>>
         let height = chunk_height_data.len();
@@ -117,15 +84,18 @@ impl HeightMap for HeightMapU16 {
         writer
             .write_image_data(&buffer)
             .expect("Failed to write PNG data");
-
     }
 
-//this is more correct datawise 
+    //this is more correct datawise
 
     fn append_x_row(&mut self, col: Vec<u16>) {
         if col.len() != self.len() {
             println!("WARN: cannot append y col");
-            panic!("Column length does not match the number of rows in height data. {:?} {:?}", col.len(), self.len()) ;
+            panic!(
+                "Column length does not match the number of rows in height data. {:?} {:?}",
+                col.len(),
+                self.len()
+            );
         }
 
         for (row, &value) in self.iter_mut().zip(col.iter()) {
@@ -134,11 +104,6 @@ impl HeightMap for HeightMapU16 {
     }
 
     fn append_y_col(&mut self, row: Vec<u16>) {
-       
-
         self.push(row);
-
-
     }
-   
 }

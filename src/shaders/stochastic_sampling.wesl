@@ -1,8 +1,9 @@
-#define_import_path degen_toon_terrain::stochastic_sampling 
-
-#import bevy_sprite::mesh2d_vertex_output::VertexOutput
-#import bevy_sprite::mesh2d_view_bindings::globals
-#import bevy_sprite::mesh2d_functions
+// Use separate noise channels to jitter each lookup without crossing the map edges.
+fn splat_coord(uv: vec2<f32>, dimensions: vec2<u32>, noise: vec2<f32>) -> vec2<i32> {
+    let size = vec2<f32>(dimensions);
+    let pixel = uv * size + noise - 2.0;
+    return vec2<i32>(clamp(pixel, vec2(0.0), size - 1.0));
+}
 
 fn permute_3_(x: vec3<f32>) -> vec3<f32> {
     return (((x * 34.) + 1.) * x) % vec3(289.);
@@ -49,10 +50,6 @@ fn simplex_noise_2d(v: vec2<f32>) -> f32 {
     return 130. * dot(m, g);
 }
 
-fn sum(v: vec4<f32>) -> f32 {
-    return v.x+v.y+v.z;
-}
-
 // Stochastic sampling method from https://iquilezles.org/articles/texturerepetition/
 fn get_stochastic_sample_uv(uv: vec2<f32>,   s: f32) -> vec2<f32> {
 
@@ -70,34 +67,6 @@ fn get_stochastic_sample_uv(uv: vec2<f32>,   s: f32) -> vec2<f32> {
     let offa = sin(vec2<f32>(3.0,7.0)*(i+0.0)); // can replace with any other hash
     let offb = sin(vec2<f32>(3.0,7.0)*(i+1.0)); // can replace with any other hash
 
-    // sample the two closest virtual patterns
-  //  let cola = textureSampleGrad(texture, texture_sampler, uv + s * offa, dx, dy);
-  //  let colb = textureSampleGrad(texture, texture_sampler, uv + s * offb, dx, dy);
-
-    // interpolate between the two virtual patterns
-  //  return mix(cola, colb, smoothstep(0.2,0.8,f - 0.1*sum(cola-colb)) );
- 
-
-  // Smooth interpolation between the two offsets
     let offset = mix(offa, offb, smoothstep(0.2, 0.8, f));
-
-    // Apply the stochastic offset to UV
     return uv + s * offset;
-
-
- 
 }
-
-
-/*
-@group(2) @binding(1) var texture: texture_2d<f32>;
-@group(2) @binding(2) var texture_sampler: sampler;
-
-@fragment
-fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let speed = 0.5;
-    let s = smoothstep(0.4, 0.6, sin(globals.time * speed));
-    return stochastic_sampling::get_stochastic_sample(in.uv, dpdx(in.uv), dpdy(in.uv), s);
-}
-
-*/
